@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>小红书 Cookie 获取器</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, "Microsoft YaHei", sans-serif; margin: 0; padding: 24px; background: #f5f5f5; color: #333; }
+    .container { max-width: 800px; margin: 0 auto; }
+    h2 { color: #ff2442; margin-bottom: 24px; }
+    .card { background: #fff; border-radius: 12px; padding: 20px; margin-bottom: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+    .card h3 { margin-top: 0; color: #333; font-size: 16px; }
+    button { padding: 10px 20px; cursor: pointer; background: #ff2442; color: #fff; border: none; border-radius: 8px; font-size: 14px; transition: background 0.2s; }
+    button:hover { background: #e01e3a; }
+    button.secondary { background: #666; }
+    button.secondary:hover { background: #555; }
+    button:disabled { background: #ccc; cursor: not-allowed; }
+    .muted { color: #999; font-size: 13px; }
+    pre { background: #f8f9fa; padding: 12px; border-radius: 8px; overflow: auto; max-height: 200px; font-size: 13px; border: 1px solid #eee; }
+    .btn-row { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+    textarea { width: 100%; height: 80px; padding: 10px; border: 1px solid #ddd; border-radius: 8px; font-family: monospace; font-size: 13px; resize: vertical; }
+    .status-bar { padding: 10px 14px; background: #f0f9ff; border-radius: 8px; border: 1px solid #b3d9ff; min-height: 40px; }
+    .status-bar.error { background: #fff0f0; border-color: #ffb3b3; }
+    .status-bar.success { background: #f0fff0; border-color: #b3ffb3; }
+    .tab-bar { display: flex; gap: 0; margin-bottom: 16px; border-bottom: 1px solid #eee; }
+    .tab { padding: 10px 24px; cursor: pointer; border-bottom: 2px solid transparent; color: #666; font-size: 14px; }
+    .tab.active { color: #ff2442; border-bottom-color: #ff2442; font-weight: bold; }
+    .tab-content { display: none; }
+    .tab-content.active { display: block; }
+    .qr-image { max-width: 280px; max-height: 280px; border: 2px solid #eee; border-radius: 8px; margin: 12px 0; }
+    .hint { background: #fffbe6; border: 1px solid #ffe58f; border-radius: 8px; padding: 12px; margin-bottom: 16px; font-size: 13px; }
+    .hint strong { color: #d48806; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h2>小红书 Cookie 获取器</h2>
+
+    <div class="hint">
+      <strong>提示：</strong>推荐使用本地模式获取 Cookie：<br>
+      <code>python xhs_cookie_server.py --local</code><br>
+      会弹出浏览器窗口，扫码登录后自动保存 Cookie。
+    </div>
+
+    <div class="card">
+      <div class="tab-bar">
+        <div class="tab active" data-tab="auto">自动获取</div>
+        <div class="tab" data-tab="manual">手动输入 Cookie</div>
+      </div>
+
+      <div class="tab-content active" id="tab-auto">
+        <p>点击下方按钮启动浏览器获取 Cookie（需要服务器有图形界面支持）。</p>
+        <div class="btn-row">
+          <button id="startBtn">启动浏览器获取 Cookie</button>
+          <button id="refreshBtn" class="secondary">刷新状态</button>
+        </div>
+        <div id="qrArea" style="display:none; margin-top:16px;">
+          <img id="qrImage" class="qr-image" alt="登录二维码" />
+        </div>
+        <p class="muted" style="margin-top:12px">Cookie 会自动保存到 <code>xhs_cookie.txt</code></p>
+      </div>
+
+      <div class="tab-content" id="tab-manual">
+        <p class="muted">从小红书网页版按 F12 → Network → 复制 Cookie Header 值粘贴到下方：</p>
+        <textarea id="cookieInput" placeholder="web_session=xxx; a1=xxx; ..."></textarea>
+        <div class="btn-row">
+          <button id="saveCookieBtn">保存 Cookie</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>状态</h3>
+      <div class="status-bar" id="statusText">未开始</div>
+      <div class="muted" id="updatedAt" style="margin-top:4px"></div>
+    </div>
+
+    <div class="card">
+      <h3>Cookie（Header 格式）</h3>
+      <pre id="cookieText"></pre>
+      <div class="btn-row">
+        <button id="copyCookieBtn" class="secondary">一键复制 Cookie</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    var statusText = document.getElementById("statusText");
+    var updatedAt = document.getElementById("updatedAt");
+    var cookieText = document.getElementById("cookieText");
+    var qrImage = document.getElementById("qrImage");
+    var qrArea = document.getElementById("qrArea");
+
+    var pollTimer = null;
+    var isPolling = false;
+    var loginCompleted = false;
+
+    // Tab 切换
+    document.querySelectorAll(".tab").forEach(function(tab) {
+      tab.addEventListener("click", function() {
+        document.querySelectorAll(".tab").forEach(function(t) { t.classList.remove("active"); });
+        document.querySelectorAll(".tab-content").forEach(function(t) { t.classList.remove("active"); });
+        tab.classList.add("active");
+        document.getElementById("tab-" + tab.dataset.tab).classList.add("active");
+      });
+    });
+
+    function setStatus(msg, type) {
+      statusText.textContent = msg;
+      statusText.className = "status-bar" + (type === "error" ? " error" : type === "success" ? " success" : "");
+    }
+
+    function stopPolling() {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    }
+
+    async function refreshStatus() {
+      try {
+        var resp = await fetch("/api/status");
+        var data = await resp.json();
+        setStatus(data.message || "无", "");
+        updatedAt.textContent = data.updated_at ? "更新时间: " + data.updated_at : "";
+        if (data.cookie_text) {
+          cookieText.textContent = data.cookie_text;
+          loginCompleted = true;
+          stopPolling();
+          setStatus(data.message || "登录成功", "success");
+        }
+        if (data.qr_image) {
+          qrArea.style.display = "block";
+          qrImage.src = data.qr_image;
+        }
+      } catch(e) {}
+    }
+
+    function startPolling() {
+      stopPolling();
+      pollTimer = setInterval(function() {
+        if (!isPolling && !loginCompleted) {
+          isPolling = true;
+          refreshStatus().then(function() { isPolling = false; });
+        }
+      }, 2000);
+    }
+
+    async function startBrowser() {
+      loginCompleted = false;
+      setStatus("正在启动浏览器...", "");
+      document.getElementById("startBtn").disabled = true;
+      try {
+        var resp = await fetch("/api/start", { method: "POST" });
+        var data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          setStatus(data.message || "启动失败", "error");
+          document.getElementById("startBtn").disabled = false;
+          return;
+        }
+        setStatus("浏览器已启动，正在加载页面...", "");
+        startPolling();
+      } catch(e) {
+        setStatus("请求失败: " + e.message, "error");
+        document.getElementById("startBtn").disabled = false;
+      }
+    }
+
+    document.getElementById("startBtn").addEventListener("click", startBrowser);
+    document.getElementById("refreshBtn").addEventListener("click", refreshStatus);
+
+    document.getElementById("saveCookieBtn").addEventListener("click", async function() {
+      var cookie = document.getElementById("cookieInput").value.trim();
+      if (!cookie) { setStatus("请输入 Cookie", "error"); return; }
+      try {
+        var resp = await fetch("/api/cookie/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cookie: cookie }),
+        });
+        var data = await resp.json();
+        if (data.ok) {
+          cookieText.textContent = cookie;
+          setStatus(data.message, "success");
+        } else {
+          setStatus(data.message || "保存失败", "error");
+        }
+      } catch(e) { setStatus("保存失败: " + e.message, "error"); }
+    });
+
+    document.getElementById("copyCookieBtn").addEventListener("click", async function() {
+      var text = cookieText.textContent.trim();
+      if (!text) { setStatus("没有可复制的 Cookie", "error"); return; }
+      try {
+        await navigator.clipboard.writeText(text);
+        setStatus("Cookie 已复制到剪贴板", "success");
+      } catch(e) {
+        var ta = document.createElement("textarea");
+        ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+        document.body.appendChild(ta); ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        setStatus("Cookie 已复制", "success");
+      }
+    });
+
+    // 页面加载时刷新状态
+    refreshStatus();
+  </script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+xhs_cookie.txt
+xhs_comments.json
+xhs_comments.md
+data/
