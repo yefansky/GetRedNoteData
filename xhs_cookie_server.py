@@ -164,6 +164,19 @@ def api_start():
     if _browser_task and _browser_task.is_alive():
         return jsonify({"ok": True, "message": "浏览器已在运行中"})
 
+    force = flask_request.args.get("force") == "1"
+
+    # 如果已有有效 Cookie 且未强制重新获取，直接返回
+    if not force and COOKIE_TXT_PATH.exists():
+        existing = COOKIE_TXT_PATH.read_text(encoding="utf-8").strip()
+        if existing:
+            set_state(
+                message=f"已有 Cookie，如需重新获取请点击重新获取二维码",
+                cookie_text=existing,
+                cookie_saved_path=str(COOKIE_TXT_PATH.resolve()),
+            )
+            return jsonify({"ok": True, "message": "已有 Cookie"})
+
     set_state(message="正在启动浏览器...", qr_image="", cookie_text="", cookie_saved_path="")
 
     import threading
@@ -209,6 +222,14 @@ def main():
 
         def _delayed_start():
             time.sleep(2)  # 等 Flask 启动完成
+            # 如果已有有效 Cookie，不重新生成二维码
+            if COOKIE_TXT_PATH.exists() and COOKIE_TXT_PATH.read_text(encoding="utf-8").strip():
+                set_state(
+                    message=f"已有 Cookie（{COOKIE_TXT_PATH.resolve()}），如需重新获取请点击刷新二维码",
+                    cookie_text=COOKIE_TXT_PATH.read_text(encoding="utf-8").strip(),
+                    cookie_saved_path=str(COOKIE_TXT_PATH.resolve()),
+                )
+                return
             _browser_worker()
 
         t = threading.Thread(target=_delayed_start, daemon=True)

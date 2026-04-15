@@ -51,7 +51,7 @@
       <div class="tab-content active" id="tab-auto">
         <p>页面会自动获取小红书登录二维码，加载后请用小红书 App 扫码。</p>
         <div class="btn-row">
-          <button id="startBtn" style="display:none">重新获取二维码</button>
+          <button id="startBtn" class="secondary">重新获取二维码</button>
           <button id="refreshBtn" class="secondary">刷新状态</button>
         </div>
         <div id="qrArea" style="display:none; margin-top:16px;">
@@ -143,27 +143,25 @@
       }, 2000);
     }
 
-    async function startBrowser() {
+    async function startBrowser(force) {
       loginCompleted = false;
       setStatus("正在启动浏览器...", "");
-      document.getElementById("startBtn").style.display = "none";
       try {
-        var resp = await fetch("/api/start", { method: "POST" });
+        var url = "/api/start" + (force ? "?force=1" : "");
+        var resp = await fetch(url, { method: "POST" });
         var data = await resp.json();
         if (!resp.ok || !data.ok) {
           setStatus(data.message || "启动失败", "error");
-          document.getElementById("startBtn").style.display = "";
           return;
         }
         setStatus("浏览器已启动，正在加载页面...", "");
         startPolling();
       } catch(e) {
         setStatus("请求失败: " + e.message, "error");
-        document.getElementById("startBtn").style.display = "";
       }
     }
 
-    document.getElementById("startBtn").addEventListener("click", startBrowser);
+    document.getElementById("startBtn").addEventListener("click", function() { startBrowser(true); });
     document.getElementById("refreshBtn").addEventListener("click", refreshStatus);
 
     document.getElementById("saveCookieBtn").addEventListener("click", async function() {
